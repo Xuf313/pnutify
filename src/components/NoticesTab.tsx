@@ -1,15 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bell, BellOff, CheckCheck, Pin, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import { Bell, BellOff, BookOpen, CheckCheck, ExternalLink, Pin, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { BoardIcon } from "./BoardIcon";
 import { cn, EmptyState, Pill } from "./ui";
 import { isNewNotice } from "@/lib/client/notices";
 import { relative } from "@/lib/client/time";
-import type { AlertCategories, Notice, NoticeSource } from "@/lib/client/types";
+import type { AlertCategories, CoursePost, Notice, NoticeSource } from "@/lib/client/types";
+import { summarize } from "@/lib/client/classSummary";
 import { boardInfo, SOURCE_LABEL } from "@/lib/client/types";
 
-type Filter = "all" | NoticeSource;
+/** "classes": PLATO and NESPA announcements (owner only). */
+type Filter = "all" | "classes" | NoticeSource;
 const PAGE = 20;
 
 type Props = {
@@ -30,18 +32,32 @@ type Props = {
   onMarkAllRead: (ids: string[]) => void;
   onRetry: () => void;
   openSettings: () => void;
+  /** Class announcements (PLATO/NESPA); empty unless this is the owner's device. */
+  posts: CoursePost[];
+  /** Owner device with PLATO or NESPA set up: the Classes tab shows, even in a quiet week. */
+  classesOn: boolean;
+  onOpenPost: (post: CoursePost) => void;
 };
 
 export function NoticesTab(p: Props) {
   const [chosen, setFilter] = useState<Filter>("all");
   // A board hidden in Settings can't stay selected here.
-  const filter: Filter = chosen === "all" || p.boards.includes(chosen) ? chosen : "all";
+  const hasClasses = p.classesOn;
+  const filter: Filter = chosen === "all" || p.boards.includes(chosen) || (chosen === "classes" && hasClasses) ? chosen : "all";
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
 
+  const classPosts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return p.posts.filter(
+      (x) => (!unreadOnly || !p.readIds.has(x.id)) && (!q || x.title.toLowerCase().includes(q) || (x.excerpt ?? "").toLowerCase().includes(q) || x.course.toLowerCase().includes(q)),
+    );
+  }, [p.posts, p.readIds, unreadOnly, query]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (filter === "classes") return [];
     return p.notices.filter(
       (n) =>
         (filter === "all" || n.source === filter) &&
@@ -50,15 +66,17 @@ export function NoticesTab(p: Props) {
     );
   }, [p.notices, p.readIds, filter, unreadOnly, query]);
 
-  const unreadInView = filtered.filter((n) => !p.readIds.has(n.id));
+  const unreadInView = (filter === "classes" ? classPosts : filtered).filter((n) => !p.readIds.has(n.id));
   const counts: Record<string, number> = { all: 0 };
   for (const n of p.notices) {
     if (p.readIds.has(n.id)) continue;
     counts.all++;
     counts[n.source] = (counts[n.source] ?? 0) + 1;
   }
+  counts.classes = p.posts.filter((x) => !p.readIds.has(x.id)).length;
 
-  const alertOn = filter === "all" ? p.boards.length > 0 && p.boards.every((b) => p.alerts.boards.includes(b)) : p.alerts.boards.includes(filter);
+  const alertOn =
+    filter === "all" ? p.boards.length > 0 && p.boards.every((b) => p.alerts.boards.includes(b)) : filter === "classes" ? p.alerts.courses : p.alerts.boards.includes(filter);
 
   return (
     <div className="flex flex-col gap-4 pb-4">
@@ -98,7 +116,7 @@ export function NoticesTab(p: Props) {
           next.click();
         }}
       >
-        {(["all", ...p.boards] as Filter[]).map((f) => (
+        {(["all", ...p.boards, ...(hasClasses ? ["classes"] : [])] as Filter[]).map((f) => (
           <button
             key={f}
             role="tab"
@@ -115,8 +133,8 @@ export function NoticesTab(p: Props) {
                 : "bg-card text-muted-foreground shadow-[2px_2px_0px_var(--color-border)] hover:bg-muted",
             )}
           >
-            {f !== "all" && <BoardIcon source={f} size={15} className="hidden min-[360px]:inline shrink-0" />}
-            {f === "all" ? "All" : boardInfo(f)?.short ?? f}
+            {f === "classes" ? <BookOpen size={15} className="hidden min-[360px]:inline shrink-0" /> : f !== "all" && <BoardIcon source={f} size={15} className="hidden min-[360px]:inline shrink-0" />}
+            {f === "all" ? "All" : f === "classes" ? "Classes" : boardInfo(f)?.short ?? f}
             {(counts[f] ?? 0) > 0 && <span className="text-[11px] tabular-nums opacity-80">{counts[f]}</span>}
           </button>
         ))}
@@ -166,7 +184,52 @@ export function NoticesTab(p: Props) {
         </button>
       )}
 
-      {p.loading && p.notices.length === 0 ? (
+      {filter === "classes" ? (
+        classPosts.length === 0 ? (
+          <EmptyState title={query ? "No matches" : unreadOnly ? "No unread announcements" : "No class announcements"}>
+            {query ? `Nothing matches "${query}".` : unreadOnly ? "You've read everything here." : "Nothing from PLATO or NESPA in the last three weeks."}
+          </EmptyState>
+        ) : (
+          <ul className="flex flex-col gap-2.5" aria-label="Class announcements">
+            {classPosts.slice(0, limit).map((x) => {
+              const isRead = p.readIds.has(x.id);
+              const summary = summarize(x.excerpt, 140);
+              return (
+                <li key={x.id} className={cn("cozy-card pressable bg-card flex items-stretch", isRead && "opacity-65 border-dashed shadow-none")}>
+                  <button onClick={() => p.onOpenPost(x)} className="press-target flex-1 min-w-0 text-left p-3.5 flex gap-3 items-start">
+                    <span className="w-9 h-9 rounded-xl bg-background border-2 border-border flex items-center justify-center shrink-0" aria-hidden>
+                      <BookOpen size={16} className="text-secondary" />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className={cn("block font-bold text-foreground leading-snug", isRead && "font-semibold")}>
+                        {x.title}
+                        {isRead && <span className="sr-only"> (read)</span>}
+                      </span>
+                      {summary && <span className="block text-sm font-semibold text-muted-foreground mt-1 leading-snug">{summary}</span>}
+                      <span className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {!isRead && <Pill tone="secondary">New</Pill>}
+                        <span className="text-xs font-bold text-muted-foreground">
+                          {x.source === "NESPA" ? "NESPA" : `PLATO · ${x.course}`}
+                          {x.postedAt ? ` · ${relative(x.postedAt, p.now)}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                    <ExternalLink size={15} className="text-muted-foreground shrink-0 mt-1" aria-hidden />
+                  </button>
+                  <button
+                    onClick={() => p.onMarkRead([x.id], !isRead)}
+                    className="px-3 border-l-2 border-dashed border-border/30 text-muted-foreground hover:text-primary"
+                    aria-label={isRead ? `Mark "${x.title}" as unread` : `Mark "${x.title}" as read`}
+                    title={isRead ? "Mark as unread" : "Mark as read"}
+                  >
+                    <CheckCheck size={18} className={isRead ? "text-secondary" : ""} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : p.loading && p.notices.length === 0 ? (
         <ul className="flex flex-col gap-2.5" aria-busy="true" aria-label="Loading notices">
           {Array.from({ length: 5 }, (_, i) => (
             <li key={i} className="cozy-card bg-card p-4 h-[74px] animate-pulse" />
@@ -224,9 +287,9 @@ export function NoticesTab(p: Props) {
         </ul>
       )}
 
-      {filtered.length > limit && (
+      {(filter === "classes" ? classPosts.length : filtered.length) > limit && (
         <button onClick={() => setLimit((l) => l + PAGE)} className="cozy-btn bg-card font-extrabold py-2.5 text-sm">
-          Show {Math.min(PAGE, filtered.length - limit)} more
+          Show {Math.min(PAGE, (filter === "classes" ? classPosts.length : filtered.length) - limit)} more
         </button>
       )}
     </div>

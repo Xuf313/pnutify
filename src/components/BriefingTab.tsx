@@ -218,7 +218,9 @@ export function BriefingTab(p: Props) {
   // "19 NOV 2026", in Korea time.
   const edgeDate = formatDate(now, { year: "numeric", month: "long", day: "numeric" });
 
-  const problems = p.ownerData ? ([p.ownerData.plato, p.ownerData.nespa].map((s) => s.error).filter(Boolean) as string[]) : [];
+  const problems = p.ownerData
+    ? ([p.ownerData.plato.error, p.ownerData.plato.data?.announcementsError, p.ownerData.nespa.error].filter(Boolean) as string[])
+    : [];
   const sources = [
     p.ownerData?.plato.configured && "PLATO",
     p.ownerData?.nespa.configured && "NESPA",

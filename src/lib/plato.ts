@@ -36,6 +36,8 @@ export type PlatoData = {
   courses: { id: number; name: string }[];
   deadlines: PlatoDeadline[];
   announcements: PlatoAnnouncement[];
+  /** Why course announcements couldn't be read this time, if they couldn't. */
+  announcementsError?: string;
 };
 
 /** PLATO said the ID or password is wrong. Never retried automatically, to avoid locking the account. */
@@ -126,6 +128,17 @@ async function discussions(token: string, forumId: number): Promise<Discussion[]
     });
     return r.discussions ?? [];
   }
+}
+
+type ContentSection = { modules?: { id: number; name: string; modname: string }[] };
+
+/** A course's activities (boards, assignments, …) without their files. */
+export async function courseModules(token: string, courseId: number): Promise<{ id: number; name: string; modname: string }[]> {
+  const sections = await callPlato<ContentSection[]>(token, 'core_course_get_contents', {
+    courseid: courseId,
+    options: [{ name: 'excludecontents', value: 1 }],
+  });
+  return (Array.isArray(sections) ? sections : []).flatMap((s) => s.modules ?? []).map((m) => ({ id: m.id, name: text(m.name), modname: m.modname }));
 }
 
 /** Everything the Briefing needs from PLATO, in a handful of API calls. */
