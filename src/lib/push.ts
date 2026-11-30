@@ -14,7 +14,7 @@ import { OWNER_KEYS, ownerEnabled, type LastPush } from './owner';
 import { boardBySource } from './scrapeNotices';
 import { isKnownBoard } from './boardList';
 import { weeklyMessage, weeklyWindow } from './weekly';
-import { refreshCalendars, withCalendar, type CalendarRefresh } from './platoCalendar';
+import { CAL_KEYS, refreshCalendars, withCalendar, type CalendarDeadline, type CalendarRefresh } from './platoCalendar';
 import { getOwnerData, getOwnerState, ownerDataStale, syncOwner, type OwnerData } from './ownerSync';
 
 /**
@@ -71,9 +71,11 @@ function noticeTarget(n: Notice): string {
   return `/?tab=notices&notice=${encodeURIComponent(n.id)}`;
 }
 
-/** "Fri 26 Nov, 23:59" in Korea time. */
-function dueText(t: number): string {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t);
+/** "Fri 26 Nov, 23:59" in Korea time. A deadline at midnight is the end of the day before: "Mon 30 Nov, 24:00". */
+export function dueText(t: number): string {
+  const opts = { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short' } as const;
+  if ((t + 9 * 3_600_000) % 86_400_000 < 60_000) return `${new Intl.DateTimeFormat('en-GB', opts).format(t - 60_000)}, 24:00`;
+  return new Intl.DateTimeFormat('en-GB', { ...opts, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t);
 }
 
 export function hoursText(ms: number): string {
@@ -116,11 +118,35 @@ function courseItems(d: OwnerData | null): CourseItem[] {
 
 /** PLATO deadlines and NESPA assignments, shaped like the owner's own tasks, minus the ones marked done. */
 function externalTasks(d: OwnerData | null, done: Set<string>, now: number): StoredTask[] {
-  const plato = (d?.plato.data?.deadlines ?? []).map((x) => ({ id: x.id, title: x.title, course: x.course || 'PLATO', dueDate: x.dueAt }));
+  // Handed-in ones (finished) need no reminder.
+  const plato = (d?.plato.data?.deadlines ?? []).filter((x) => !x.finished).map((x) => ({ id: x.id, title: x.title, course: x.course || 'PLATO', dueDate: x.dueAt }));
   const nespa = (d?.nespa.data?.assignments ?? [])
     .filter((a) => a.dueAt !== null && !a.score)
     .map((a) => ({ id: a.id, title: a.title, course: 'NESPA', dueDate: a.dueAt as number }));
   return [...plato, ...nespa].filter((t) => !done.has(t.id) && t.dueDate > now);
+}
+
+/**
+ * One device's deadlines right now, from the same sources the weekly preview
+ * uses: the tasks its app uploaded, its PLATO calendar link, and on owner
+ * devices the owner's PLATO/NESPA deadlines.
+ */
+export async function deviceDeadlines(redis: NonNullable<ReturnType<typeof getRedis>>, deviceId: string, now: number): Promise<{ title: string; dueDate: number }[]> {
+  const [raw, entry, owner] = await Promise.all([
+    redis.get<StoredTask[]>(KEYS.tasks(deviceId)).catch(() => null),
+    redis.get<{ deadlines: CalendarDeadline[]; clientSeenAt: number; error?: string | null }>(CAL_KEYS.entry(deviceId)).catch(() => null),
+    redis.sismember(OWNER_KEYS.devices, deviceId).catch(() => 0),
+  ]);
+  const calendar = entry && entry.error !== 'expired' ? { deadlines: entry.deadlines, clientSeenAt: entry.clientSeenAt } : undefined;
+  let ownerDeadlines: StoredTask[] = [];
+  if (owner) {
+    const [data, state] = await Promise.all([getOwnerData(), getOwnerState()]);
+    ownerDeadlines = externalTasks(data, new Set(Object.entries(state.external).filter(([, x]) => x.done).map(([id]) => id)), now);
+  }
+  return [...withCalendar(Array.isArray(raw) ? raw : [], calendar, now), ...ownerDeadlines].map((t) => ({
+    title: t.title,
+    dueDate: typeof t.dueDate === 'number' ? t.dueDate : Date.parse(t.dueDate),
+  }));
 }
 
 /** Deadline reminders are checked at most this often, which keeps per-minute runs cheap. */

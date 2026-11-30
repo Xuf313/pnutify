@@ -1,4 +1,4 @@
-import { expect, mockApis, test, visible } from './fixtures';
+import { expect, mockApis, noticeSnapshot, test, visible } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await mockApis(page);
@@ -23,12 +23,16 @@ test.describe('Briefing', () => {
     expect(order).toEqual(['brief-dateline', 'brief-blurb', 'brief-caption']);
     await expect(brief.locator('.brief-blurb')).toContainText('new notice');
 
-    for (const h of ['New updates', 'Looking ahead']) await expect(brief.getByRole('heading', { name: h })).toBeVisible();
+    for (const h of [/Today's notices/, /Looking ahead/]) await expect(brief.getByRole('heading', { name: h })).toBeVisible();
     // To-dos live in Tasks, not the Briefing.
     await expect(brief.getByRole('heading', { name: /To-dos/ })).toHaveCount(0);
     // No "Add to your home screen" card in the Briefing (it's in Settings).
     await expect(brief.getByText('Add to your home screen')).toHaveCount(0);
-    await expect(brief.locator('.brief-item')).toHaveCount(3); // the three fresh notices, newest first
+    // Only notices posted today (Korea time) on this device's boards, newest first. Older ones are in Notices.
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10).replace(/-/g, '.');
+    const posted = noticeSnapshot().notices.filter((n) => ['cse', 'international'].includes(n.source) && n.date === today);
+    await expect(brief.locator('.brief-item')).toHaveCount(posted.length);
+    await expect(brief.locator('.brief-item', { hasText: 'Visa document review hours' })).toHaveCount(0);
     await expect(brief.locator('.brief-item__num').first()).toHaveText('01');
     // Class announcements are the owner's (PLATO/NESPA); visitors don't get the section.
     await expect(brief.locator('section[aria-labelledby="brief-classes"]')).toHaveCount(0);
@@ -37,6 +41,44 @@ test.describe('Briefing', () => {
     // The count in the summary line goes to Notices.
     await brief.locator('.brief-blurb').getByRole('button', { name: /new notice/ }).click();
     await expect(visible(page, 'main').getByRole('heading', { name: 'Notices' })).toBeVisible();
+  });
+});
+
+test.describe('Deadlines in the Briefing', () => {
+  test('a deadline at midnight tonight is D-DAY; Looking ahead starts tomorrow with the next two, the rest in Calendar', async ({ page }) => {
+    const DAY = 86_400_000;
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+    const startOfToday = Date.parse(`${today}T00:00:00+09:00`);
+    const task = (id: string, title: string, dueDate: number) => ({ id, title, course: 'General', dueDate, status: 'pending', createdAt: Date.now() - DAY, source: 'own' });
+    const tasks = [
+      task('t0', 'Tonight at midnight', startOfToday + DAY), // 12:00 AM tomorrow = the end of today
+      task('t1', 'Tomorrow lab', startOfToday + DAY + 15 * 3_600_000),
+      task('t2', 'Essay draft', startOfToday + 2 * DAY + 10 * 3_600_000),
+      task('t3', 'Quiz 4', startOfToday + 3 * DAY + 10 * 3_600_000),
+      task('t4', 'Slides', startOfToday + 5 * DAY + 10 * 3_600_000),
+    ];
+    await page.addInitScript((t) => localStorage.setItem('tasks_v3', JSON.stringify(t)), tasks);
+    await page.goto('/');
+    const brief = visible(page, '.brief');
+
+    // Tonight's midnight deadline is today's, not tomorrow's.
+    await expect(brief.locator('.brief-dayparts')).toContainText('Tonight at midnight');
+    await expect(brief.locator('.brief-dayparts')).toContainText('Midnight');
+
+    const ahead = brief.locator('section[aria-labelledby="brief-ahead"]');
+    await expect(ahead.getByRole('heading')).toContainText('4 deadlines after today');
+    const rows = ahead.getByRole('list', { name: 'Next deadlines' }).getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText('Tomorrow lab');
+    await expect(rows.nth(0)).toContainText('D-1');
+    await expect(rows.nth(1)).toContainText('Essay draft');
+    await ahead.getByRole('button', { name: /2 more in Calendar/ }).click();
+    await expect(visible(page, 'main').getByText('Quiz 4')).toBeVisible();
+
+    await page.goto('/?tab=tasks');
+    const row = visible(page, 'main').getByRole('listitem').filter({ hasText: 'Tonight at midnight' });
+    await expect(row).toContainText('Today midnight');
+    await expect(row).toContainText('D-DAY');
   });
 });
 

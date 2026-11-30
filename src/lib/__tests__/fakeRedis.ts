@@ -64,6 +64,10 @@ export class FakeRedis {
     this.commands++;
     return [...(this.sets.get(key) ?? [])];
   }
+  async sismember(key: string, member: string): Promise<0 | 1> {
+    this.commands++;
+    return this.sets.get(key)?.has(member) ? 1 : 0;
+  }
   async sadd(key: string, ...members: string[]): Promise<number> {
     this.commands++;
     const s = this.sets.get(key) ?? new Set<string>();

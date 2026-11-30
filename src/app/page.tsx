@@ -159,7 +159,6 @@ function App() {
   const [hiddenTasks, setHiddenTasks] = useState<Set<string>>(() => new Set());
   const pendingCommits = useRef(new Map<string, { run: () => void; timer: ReturnType<typeof setTimeout> }>());
   const [openNoticeId, setOpenNoticeId] = useState<string | null>(() => boot().noticeId);
-  const [sinceTs] = useState(() => boot().sinceTs);
   const [now, setNow] = useState(() => Date.now());
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
   const lastFetch = useRef(0);
@@ -537,6 +536,11 @@ function App() {
     [isOwner, ownerData, calendar, external, now],
   );
   const allTasks = useMemo(() => [...tasks, ...externalList], [tasks, externalList]);
+  // What each PLATO/NESPA item shows now (handed-in ones are done without a tick), for toggling.
+  const externalShown = useRef(externalList);
+  useEffect(() => {
+    externalShown.current = externalList;
+  }, [externalList]);
   const posts = useMemo(() => (isOwner ? coursePosts(ownerData) : []), [isOwner, ownerData]);
 
   const taskActions = useMemo(() => {
@@ -552,7 +556,8 @@ function App() {
       toggle: (id: string) => {
         // PLATO/NESPA items can't be edited, only ticked off (shared across the owner's devices).
         if (isExternalId(id)) {
-          setExternal((prev) => ({ ...prev, [id]: { done: !prev[id]?.done, at: stamp() } }));
+          const shownDone = externalShown.current.find((t) => t.id === id)?.status === "completed";
+          setExternal((prev) => ({ ...prev, [id]: { done: !(prev[id]?.done ?? shownDone), at: stamp() } }));
           return;
         }
         setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: t.status === "pending" ? "completed" : "pending", updatedAt: stamp() } : t)));
@@ -735,7 +740,6 @@ function App() {
       {tab === "briefing" && (
         <BriefingTab
           now={now}
-          sinceTs={sinceTs}
           notices={shownNotices}
           boards={boards}
           readIds={readIds}

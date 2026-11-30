@@ -14,10 +14,10 @@ test('PLATO and NESPA show up in the Briefing and Tasks', async ({ page }) => {
   await expect(brief.locator('.brief-push__topic')).toHaveText('중간고사 강의실 변경 안내');
   // Class announcements have their own section, with a one-line summary, and a line in the summary up top.
   const classes = brief.locator('section[aria-labelledby="brief-classes"]');
-  await expect(classes.getByRole('heading', { name: /From your classes/ })).toContainText('1 announcement this week');
+  await expect(classes.getByRole('heading', { name: /From your classes/ })).toContainText('1 announcement today');
   await expect(classes.locator('.brief-class').first()).toContainText('중간고사 강의실 변경 안내');
   await expect(classes.locator('.brief-class__summary').first()).toHaveText('201호에서 진행합니다.');
-  await expect(brief.locator('.brief-blurb')).toContainText('1 class announcement this week (운영체제).');
+  await expect(brief.locator('.brief-blurb')).toContainText('1 class announcement today (운영체제).');
   // Board notices stay in New updates; class posts aren't repeated there.
   await expect(brief.locator('.brief-item', { hasText: '중간고사 강의실 변경 안내' })).toHaveCount(0);
 
@@ -42,16 +42,18 @@ test('Clear done also clears finished PLATO and NESPA items', async ({ page }) =
   await expect(main.getByText(/BTS machine/)).toHaveCount(0);
 });
 
-test('a quiet week still gets a class summary, pointing at the last announcement', async ({ page }) => {
+test("only today's class announcements are in the Briefing; earlier ones are in Notices", async ({ page }) => {
   const data = ownerData();
   data.data.plato.data.announcements[0].postedAt = Date.now() - 10 * 86_400_000;
   await page.route('**/api/owner/data', (r) => r.fulfill({ json: data }));
   await page.goto('/');
   const brief = visible(page, '.brief');
   const classes = brief.locator('section[aria-labelledby="brief-classes"]');
-  await expect(classes).toContainText('No new announcements from your classes this week.');
-  await expect(classes.getByRole('button', { name: '중간고사 강의실 변경 안내' })).toBeVisible();
-  await expect(brief.locator('.brief-blurb')).toContainText('No new class announcements this week.');
+  await expect(classes).toContainText('No class announcements today.');
+  await expect(classes.getByText('중간고사 강의실 변경 안내')).toHaveCount(0);
+  await expect(brief.locator('.brief-blurb')).toContainText('No class announcements today.');
+  await classes.getByRole('button', { name: 'Earlier ones are in Notices' }).click();
+  await expect(visible(page, 'main').getByRole('heading', { name: 'Notices' })).toBeVisible();
 });
 
 test('Notices has a Classes tab with PLATO and NESPA announcements', async ({ page }) => {

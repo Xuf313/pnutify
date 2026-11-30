@@ -52,7 +52,8 @@ export type OwnerSource<T> = { configured: boolean; ok: boolean; error?: string;
 export type PlatoData = {
   name: string;
   courses: { id: number; name: string }[];
-  deadlines: { id: string; title: string; course: string; dueAt: number; url: string; kind: string }[];
+  /** `finished`: PLATO says it was handed in (it's then off PLATO's to-do list). */
+  deadlines: { id: string; title: string; course: string; dueAt: number; url: string; kind: string; finished?: number }[];
   announcements: { id: string; title: string; course: string; author: string; postedAt: number; url: string; excerpt: string }[];
   announcementsError?: string;
 };

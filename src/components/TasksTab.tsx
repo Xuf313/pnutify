@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, BellOff, Check, ExternalLink, Pencil, Plus, Trash2, X } from "lucide-react";
 import { cn, DdaySticker, EmptyState } from "./ui";
-import { addDays, formatDue, fromKst, kstDay } from "@/lib/client/time";
+import { addDays, dueDay, formatDue, fromKst, kstDay } from "@/lib/client/time";
 import type { AlertCategories, Task } from "@/lib/client/types";
 
 export type TaskActions = {
@@ -54,8 +54,8 @@ export function TasksTab({ now, tasks, actions, alerts, openSettings, synced, dr
   const push = (label: string, items: Task[]) => items.length && groups.push({ label, items });
   const today = kstDay(now);
   push("Overdue", pending.filter((t) => t.dueDate < now));
-  push("Today", pending.filter((t) => t.dueDate >= now && kstDay(t.dueDate) === today));
-  push("This week", pending.filter((t) => t.dueDate >= now && kstDay(t.dueDate) !== today && t.dueDate < now + 7 * DAY));
+  push("Today", pending.filter((t) => t.dueDate >= now && dueDay(t.dueDate) === today));
+  push("This week", pending.filter((t) => t.dueDate >= now && dueDay(t.dueDate) !== today && t.dueDate < now + 7 * DAY));
   push("Later", pending.filter((t) => t.dueDate >= now + 7 * DAY));
 
   const closeForm = () => {

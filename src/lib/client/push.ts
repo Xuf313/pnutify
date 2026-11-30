@@ -144,3 +144,14 @@ export async function sendTest(): Promise<boolean> {
   });
   return res.ok;
 }
+
+/** The weekly preview built from this device's deadlines now; also sent as an alert where alerts are on. */
+export async function previewWeek(): Promise<{ title: string; body: string; sent: boolean } | null> {
+  const res = await fetch('/api/push/weekly-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId: getDeviceId() }),
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  return (await res.json()) as { title: string; body: string; sent: boolean };
+}
