@@ -33,19 +33,30 @@ describe('summaries of class announcements', () => {
   });
 });
 
-describe('the week in classes', () => {
-  it('counts this week by course and keeps the latest for quiet weeks', () => {
-    const d = classDigest([post('a', '운영체제', 1), post('b', '자료구조', 2), post('c', '운영체제', 3), post('d', '선형대수', 12)], NOW);
-    expect(d.week.map((p) => p.id)).toEqual(['a', 'b', 'c']);
+describe("today's classes", () => {
+  it('keeps only what was posted today in Korea time, counted by course', () => {
+    const at = (iso: string) => Date.parse(iso);
+    const p = (id: string, course: string, postedAt: number) => ({ ...post(id, course, 0), postedAt });
+    // NOW is 09:00 on Nov 25 in Korea.
+    const d = classDigest(
+      [
+        p('a', '운영체제', at('2026-11-25T08:30:00+09:00')),
+        p('b', '자료구조', at('2026-11-25T00:10:00+09:00')),
+        p('c', '운영체제', at('2026-11-25T07:00:00+09:00')),
+        p('d', '선형대수', at('2026-11-24T23:50:00+09:00')),
+        p('e', '선형대수', NOW - 3 * DAY),
+      ],
+      NOW,
+    );
+    expect(d.today.map((x) => x.id)).toEqual(['a', 'c', 'b']);
     expect(d.byCourse).toEqual([
       ['운영체제', 2],
       ['자료구조', 1],
     ]);
-    expect(classSentence(d)).toBe('3 class announcements this week (운영체제, 자료구조).');
+    expect(classSentence(d)).toBe('3 class announcements today (운영체제, 자료구조).');
 
-    const quiet = classDigest([post('d', '선형대수', 12)], NOW);
-    expect(quiet.week).toEqual([]);
-    expect(quiet.latest?.id).toBe('d');
-    expect(classSentence(quiet)).toBe('No new class announcements this week.');
+    const quiet = classDigest([p('d', '선형대수', at('2026-11-24T23:50:00+09:00'))], NOW);
+    expect(quiet.today).toEqual([]);
+    expect(classSentence(quiet)).toBe('No class announcements today.');
   });
 });

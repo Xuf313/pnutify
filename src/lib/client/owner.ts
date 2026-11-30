@@ -77,7 +77,8 @@ export function externalTasks(d: OwnerData | null, external: SyncState['external
     title: x.title,
     course: x.course || 'PLATO',
     dueDate: x.dueAt,
-    status: done(x.id) ? 'completed' : 'pending',
+    // Handed in on PLATO counts as done, unless it was un-ticked here.
+    status: (external[x.id]?.done ?? Boolean(x.finished)) ? 'completed' : 'pending',
     createdAt: x.dueAt,
     source: 'plato',
     url: x.url,

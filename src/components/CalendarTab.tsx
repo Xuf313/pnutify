@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { cn, EmptyState } from "./ui";
 import { TaskRow } from "./BriefingTab";
-import { formatDate, fromKst, kstDay } from "@/lib/client/time";
+import { dueDay, formatDate, fromKst, kstDay } from "@/lib/client/time";
 import type { Task } from "@/lib/client/types";
 
 type Props = {
@@ -28,7 +28,7 @@ export function CalendarTab({ now, tasks, onToggleTask, onAddTask, focusDay }: P
   const byDay = useMemo(() => {
     const m = new Map<string, Task[]>();
     for (const t of tasks) {
-      const d = kstDay(t.dueDate);
+      const d = dueDay(t.dueDate);
       m.set(d, [...(m.get(d) ?? []), t]);
     }
     return m;

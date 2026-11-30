@@ -101,12 +101,14 @@ async function syncPlato(redis: Redis, now: number, prev: SourceState<PlatoData>
   try {
     let token = unseal(await redis.get<string>(OWNER_KEYS.platoToken)) ?? (await login());
     let data: PlatoData;
+    // Last time's deadlines: ones that have left PLATO's to-do list since were most likely handed in.
+    const previous = prev?.data?.deadlines ?? [];
     try {
-      data = await fetchPlato(token, now);
+      data = await fetchPlato(token, now, previous);
     } catch (e) {
       if (!(e instanceof PlatoTokenError)) throw e;
       token = await login();
-      data = await fetchPlato(token, now);
+      data = await fetchPlato(token, now, previous);
     }
     const boards = await platoBoardPosts(redis, token, data.courses, prev?.data, now);
     const seen = new Set<string>();

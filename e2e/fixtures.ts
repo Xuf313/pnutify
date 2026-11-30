@@ -21,7 +21,8 @@ export function noticeSnapshot(now = Date.now()) {
     staleSources: [],
     failingSince: {},
     notices: [
-      n('cse_101', 'cse', '[장학] 국가장학금 신청 안내', 2),
+      // A few minutes old, so it's "today" in the Briefing whenever the tests run.
+      n('cse_101', 'cse', '[장학] 국가장학금 신청 안내', 0.1),
       n('intl_201', 'international', 'Cultural Experience Program for international students', 5),
       n('cse_102', 'cse', '건물 출입 통제 알림', 20),
       n('cse_103', 'cse', 'Old pinned notice about graduation requirements', 24 * 40, true),
@@ -45,7 +46,7 @@ export function ownerData(now = Date.now()) {
           name: 'Test Student',
           courses: [{ id: 1, name: '운영체제' }],
           deadlines: [{ id: 'plato_11', title: 'Lab 7 report', course: '운영체제', dueAt: now + 2 * D, url: 'https://plato.pusan.ac.kr/mod/assign/view.php?id=1', kind: 'assign' }],
-          announcements: [{ id: 'platonews_5', title: '중간고사 강의실 변경 안내', course: '운영체제', author: 'Prof', postedAt: now - 2 * H, url: 'https://plato.pusan.ac.kr/mod/forum/discuss.php?d=5', excerpt: '201호에서 진행합니다.' }],
+          announcements: [{ id: 'platonews_5', title: '중간고사 강의실 변경 안내', course: '운영체제', author: 'Prof', postedAt: now - 5 * 60_000, url: 'https://plato.pusan.ac.kr/mod/forum/discuss.php?d=5', excerpt: '201호에서 진행합니다.' }],
         },
       },
       nespa: {

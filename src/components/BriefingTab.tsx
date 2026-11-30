@@ -4,14 +4,14 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { ArrowRight, BellRing, Check, ExternalLink, Landmark, TriangleAlert } from "lucide-react";
 import { cn, DdaySticker } from "./ui";
-import { addDays, formatDate, formatDue, fromKst, greeting, kstDay, kstHour, relative } from "@/lib/client/time";
+import { dueDay, dueHour, formatDate, formatDue, greeting, isMidnight, kstDay, relative } from "@/lib/client/time";
 import { pushSupport } from "@/lib/client/push";
 import type { SettingsSection } from "./SettingsSheet";
 import { paintingCaption, paintingOfTheDay } from "@/lib/client/paintings";
 import type { AlertCategories, CoursePost, Notice, OwnerData, Tab, Task } from "@/lib/client/types";
 import { boardInfo, SOURCE_LABEL } from "@/lib/client/types";
 import { BoardIcon } from "./BoardIcon";
-import { isFreshNotice } from "@/lib/client/notices";
+import { postedOn } from "@/lib/client/notices";
 import { hasDepartment } from "@/lib/boardList";
 import { classDigest, classSentence, summarize } from "@/lib/client/classSummary";
 
@@ -19,7 +19,6 @@ const DAY = 86_400_000;
 
 type Props = {
   now: number;
-  sinceTs: number;
   notices: Notice[];
   /** Boards this device shows. */
   boards: string[];
@@ -101,44 +100,41 @@ export function BriefingTab(p: Props) {
 
   const pending = useMemo(() => p.tasks.filter((t) => t.status === "pending").sort((a, b) => a.dueDate - b.dueDate), [p.tasks]);
   const overdue = pending.filter((t) => t.dueDate < now);
-  const dueToday = pending.filter((t) => t.dueDate >= now && kstDay(t.dueDate) === today);
-  const thisWeek = pending.filter((t) => t.dueDate >= now && kstDay(t.dueDate) !== today && t.dueDate < now + 7 * DAY);
-  const doneToday = p.tasks.filter((t) => t.status === "completed" && kstDay(t.dueDate) === today);
+  const dueToday = pending.filter((t) => t.dueDate >= now && dueDay(t.dueDate) === today);
+  const thisWeek = pending.filter((t) => t.dueDate >= now && dueDay(t.dueDate) !== today && t.dueDate < now + 7 * DAY);
+  const doneToday = p.tasks.filter((t) => t.status === "completed" && dueDay(t.dueDate) === today);
 
-  const freshNotices = useMemo(
-    () => p.notices.filter((n) => !p.readIds.has(n.id) && isFreshNotice(n, now, p.sinceTs)),
-    [p.notices, p.readIds, p.sinceTs, now],
-  );
-  const newPosts = useMemo(
-    () => p.posts.filter((x) => !p.readIds.has(x.id) && x.postedAt !== null && now - x.postedAt < 7 * DAY),
-    [p.posts, p.readIds, now],
-  );
+  // The Briefing is about today: notices and class posts from today (Korea time) only.
+  // Older ones are in Notices.
+  const todayNotices = useMemo(() => p.notices.filter((n) => postedOn(n, today)), [p.notices, today]);
+  const unreadToday = todayNotices.filter((n) => !p.readIds.has(n.id));
 
   // ---------- class announcements (owner: PLATO course news and NESPA notices) ----------
   const hasClasses = Boolean(p.ownerData && (p.ownerData.plato.configured || p.ownerData.nespa.configured));
   const classes = useMemo(() => classDigest(p.posts, now), [p.posts, now]);
+  const newPosts = classes.today.filter((x) => !p.readIds.has(x.id));
 
   // ---------- the blurb under the painting ----------
   const parts: Part[] = [];
   const toTasks = () => p.goTo("tasks");
   if (overdue.length) parts.push({ text: `${plural(overdue.length, "task")} overdue`, go: toTasks });
   if (dueToday.length) parts.push({ text: `${plural(dueToday.length, "deadline")} today`, go: toTasks });
-  if (freshNotices.length) parts.push({ text: plural(freshNotices.length, "new notice"), go: () => p.goTo("notices") });
+  if (unreadToday.length) parts.push({ text: `${plural(unreadToday.length, "new notice")} today`, go: () => p.goTo("notices") });
   // With PLATO/NESPA set up, class posts get a sentence of their own below instead.
-  if (newPosts.length && !hasClasses) parts.push({ text: plural(newPosts.length, "new course post") });
+  if (newPosts.length && !hasClasses) parts.push({ text: `${plural(newPosts.length, "new course post")} today` });
   const dayLine: ReactNode =
     parts.length === 0 ? (
       thisWeek.length ? (
         `Nothing due today, and ${plural(thisWeek.length, "deadline")} later this week. A good day to get ahead.`
       ) : (
-        "Nothing due and nothing new. Today is yours to spend however you like."
+        "Nothing due and nothing new today. Today is yours to spend however you like."
       )
     ) : (
       <>
         {greeting(now)}. You have {joinParts(parts, ".")}
       </>
     );
-  // Classes always get a line of their own, even in a quiet week.
+  // Classes always get a line of their own, even on a quiet day.
   const blurb: ReactNode = hasClasses ? (
     <>
       {dayLine} {classSentence(classes)}
@@ -176,7 +172,7 @@ export function BriefingTab(p: Props) {
 
   // ---------- "New updates" ----------
   const updates: Update[] = useMemo(() => {
-    const fromNotices: Update[] = freshNotices.map((n) => ({
+    const fromNotices: Update[] = todayNotices.map((n) => ({
       id: n.id,
       title: n.title,
       tag: SOURCE_LABEL[n.source],
@@ -187,25 +183,23 @@ export function BriefingTab(p: Props) {
       source: n.source,
       open: () => p.onOpenNotice(n.id),
     }));
-    return fromNotices.sort((a, b) => b.at - a.at).slice(0, 7);
+    // Unread first, newest first within each.
+    return fromNotices.sort((a, b) => Number(p.readIds.has(a.id)) - Number(p.readIds.has(b.id)) || b.at - a.at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [freshNotices]);
+  }, [todayNotices, p.readIds]);
+  const shownUpdates = updates.slice(0, 7);
 
   // ---------- "Your day": today's deadlines by time ----------
   const todayAll = [...dueToday, ...doneToday.filter((t) => t.dueDate >= now - 12 * 3600_000)].sort((a, b) => a.dueDate - b.dueDate);
   const dayParts = [
-    { label: "Morning", items: todayAll.filter((t) => kstHour(t.dueDate) < 12) },
-    { label: "Afternoon", items: todayAll.filter((t) => kstHour(t.dueDate) >= 12 && kstHour(t.dueDate) < 18) },
-    { label: "Evening", items: todayAll.filter((t) => kstHour(t.dueDate) >= 18) },
+    { label: "Morning", items: todayAll.filter((t) => dueHour(t.dueDate) < 12) },
+    { label: "Afternoon", items: todayAll.filter((t) => dueHour(t.dueDate) >= 12 && dueHour(t.dueDate) < 18) },
+    { label: "Evening", items: todayAll.filter((t) => dueHour(t.dueDate) >= 18) },
   ].filter((x) => x.items.length > 0);
 
-  // ---------- looking ahead ----------
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const day = addDays(today, i);
-    const count = pending.filter((t) => kstDay(t.dueDate) === day).length;
-    return { day, count, label: i === 0 ? "Today" : formatDate(fromKst(day, "12:00"), { weekday: "short" }), date: Number(day.slice(8)) };
-  });
-  const maxCount = Math.max(1, ...week.map((w) => w.count));
+  // ---------- looking ahead: from tomorrow on, the next two; the rest are in the Calendar ----------
+  const ahead = pending.filter((t) => dueDay(t.dueDate) > today);
+  const aheadShown = ahead.slice(0, 2);
 
   // Only offer alerts where they can actually be turned on (not on a server without push keys, or a browser without push).
   const support = pushSupport();
@@ -283,7 +277,7 @@ export function BriefingTab(p: Props) {
                 <p className="brief-part">{part.label}</p>
                 {part.items.map((t) => (
                   <div key={t.id} className="brief-slot">
-                    <span className="brief-slot__time">{formatDate(t.dueDate, { hour: "numeric", minute: "2-digit", hour12: true })}</span>
+                    <span className="brief-slot__time">{isMidnight(t.dueDate) ? "Midnight" : formatDate(t.dueDate, { hour: "numeric", minute: "2-digit", hour12: true })}</span>
                     <span className={cn("brief-slot__event", t.status === "completed" && "line-through opacity-55")}>
                       {t.title}
                       <small>{[sourceName(t), t.course !== "General" && t.course !== "NESPA" ? t.course : null, "deadline"].filter(Boolean).join(" · ")}</small>
@@ -296,31 +290,36 @@ export function BriefingTab(p: Props) {
         </section>
       )}
 
-      {/* ---------- looking ahead ---------- */}
-      <section className="brief-section brief-ahead">
-        <h2 className="brief-h2">Looking ahead</h2>
-        <div className="cozy-card bg-card p-3 grid grid-cols-7 gap-1 text-center">
-          {week.map((w, i) => (
-            <button
-              key={w.day}
-              onClick={() => p.openCalendarDay(w.day)}
-              className={cn("flex flex-col items-center gap-1 py-1.5 rounded-lg transition-transform duration-150 active:scale-95", i === 0 && "bg-muted")}
-              aria-label={`${w.label}, ${formatDate(fromKst(w.day, "12:00"), { month: "long", day: "numeric" })}: ${plural(w.count, "deadline")}`}
-            >
-              <span className="text-xs font-bold text-muted-foreground">{w.label}</span>
-              <span className="text-sm font-extrabold tabular-nums text-foreground">{w.date}</span>
-              <span className="h-8 w-3 rounded-full bg-muted relative overflow-hidden" aria-hidden>
-                <span
-                  className={cn("absolute bottom-0 inset-x-0 rounded-full", w.count ? "bg-primary" : "")}
-                  style={{ height: `${(w.count / maxCount) * 100}%` }}
-                />
-              </span>
-              <span className={cn("text-xs font-extrabold tabular-nums", w.count ? "text-foreground" : "text-muted-foreground")} aria-hidden>
-                {w.count || "–"}
-              </span>
+      {/* ---------- looking ahead: tomorrow on ---------- */}
+      <section className="brief-section brief-ahead" aria-labelledby="brief-ahead">
+        <h2 id="brief-ahead" className="brief-h2">
+          Looking ahead
+          {ahead.length > 0 && <small>{plural(ahead.length, "deadline")} after today</small>}
+        </h2>
+        {ahead.length === 0 ? (
+          <p className="mx-1 text-sm font-bold text-muted-foreground">
+            Nothing due after today.{" "}
+            <button onClick={() => p.goTo("calendar")} className="text-primary hover:underline">
+              Open the calendar
             </button>
-          ))}
-        </div>
+          </p>
+        ) : (
+          <>
+            <ul className="flex flex-col gap-2.5" aria-label="Next deadlines">
+              {aheadShown.map((t) => (
+                <TaskRow key={t.id} task={t} now={now} onToggle={p.onToggleTask} />
+              ))}
+            </ul>
+            {ahead.length > aheadShown.length && (
+              <button
+                onClick={() => p.openCalendarDay(dueDay(ahead[aheadShown.length].dueDate))}
+                className="cozy-btn bg-card mt-2.5 w-full py-2 text-sm font-extrabold text-primary flex items-center justify-center gap-1.5"
+              >
+                {ahead.length - aheadShown.length} more in Calendar <ArrowRight size={14} />
+              </button>
+            )}
+          </>
+        )}
       </section>
 
       </div>
@@ -354,12 +353,12 @@ export function BriefingTab(p: Props) {
         </section>
       )}
 
-      {/* ---------- from your classes: always there, even in a quiet week ---------- */}
+      {/* ---------- from your classes, today: always there, even on a quiet day ---------- */}
       {hasClasses && (
         <section className="brief-section brief-classes" aria-labelledby="brief-classes">
           <h2 id="brief-classes" className="brief-h2">
             From your classes
-            <small>{classes.week.length > 0 ? `${plural(classes.week.length, "announcement")} this week` : "nothing new this week"}</small>
+            <small>{classes.today.length > 0 ? `${plural(classes.today.length, "announcement")} today` : "nothing today"}</small>
           </h2>
           {classes.byCourse.length > 1 && (
             <p className="brief-class__digest">
@@ -370,23 +369,16 @@ export function BriefingTab(p: Props) {
               ))}
             </p>
           )}
-          {classes.week.length === 0 ? (
+          {classes.today.length === 0 ? (
             <p className="mx-1 text-sm font-bold text-muted-foreground">
-              No new announcements from your classes this week.
-              {classes.latest && (
-                <>
-                  {" "}
-                  The last one:{" "}
-                  <button onClick={() => p.onOpenPost(classes.latest!)} className="text-primary hover:underline">
-                    {classes.latest.title}
-                  </button>{" "}
-                  ({classes.latest.course}, {relative(classes.latest.postedAt ?? now, now)}).
-                </>
-              )}
+              No class announcements today.{" "}
+              <button onClick={() => p.goTo("notices")} className="text-primary hover:underline">
+                Earlier ones are in Notices
+              </button>
             </p>
           ) : (
             <div>
-              {classes.week.slice(0, 5).map((x) => {
+              {classes.today.slice(0, 5).map((x) => {
                 const read = p.readIds.has(x.id);
                 const summary = summarize(x.excerpt);
                 return (
@@ -405,7 +397,7 @@ export function BriefingTab(p: Props) {
                   </article>
                 );
               })}
-              {classes.week.length > 5 && <p className="mx-1 mt-1 text-sm font-bold text-muted-foreground">and {plural(classes.week.length - 5, "more")} this week</p>}
+              {classes.today.length > 5 && <p className="mx-1 mt-1 text-sm font-bold text-muted-foreground">and {plural(classes.today.length - 5, "more")} today</p>}
             </div>
           )}
         </section>
@@ -413,18 +405,21 @@ export function BriefingTab(p: Props) {
 
       {/* ---------- new updates (first on phones) ---------- */}
       <section className="brief-section brief-updates">
-        <h2 className="brief-h2">New updates</h2>
+        <h2 className="brief-h2">
+          Today&apos;s notices
+          {updates.length > 0 && <small>{unreadToday.length > 0 ? `${unreadToday.length} unread` : "all read"}</small>}
+        </h2>
         {updates.length === 0 ? (
           <p className="mx-1 text-sm font-bold text-muted-foreground">
-            You&apos;re all caught up.{" "}
+            Nothing posted on your boards yet today.{" "}
             <button onClick={() => p.goTo("notices")} className="text-primary hover:underline">
-              See all notices
+              Earlier ones are in Notices
             </button>
           </p>
         ) : (
           <div>
-            {updates.map((u, i) => (
-              <article key={u.id} className="brief-item">
+            {shownUpdates.map((u, i) => (
+              <article key={u.id} className={cn("brief-item", p.readIds.has(u.id) && "is-read")}>
                 <span className="brief-item__num">{String(i + 1).padStart(2, "0")}</span>
                 <div className="min-w-0">
                   <h3 className="brief-item__title">
@@ -452,7 +447,7 @@ export function BriefingTab(p: Props) {
               </article>
             ))}
             <button onClick={() => p.goTo("notices")} className="mt-1 ml-1 text-sm font-bold text-primary flex items-center gap-1 hover:underline">
-              All notices <ArrowRight size={14} />
+              {updates.length > shownUpdates.length ? `${updates.length - shownUpdates.length} more today, and earlier ones, in Notices` : "All notices"} <ArrowRight size={14} />
             </button>
           </div>
         )}

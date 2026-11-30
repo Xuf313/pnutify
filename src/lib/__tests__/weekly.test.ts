@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { weeklyMessage, weeklyWindow } from '../weekly';
+import { previewWindow, weeklyMessage, weeklyWindow } from '../weekly';
 
 const kst = (s: string) => Date.parse(`${s}+09:00`);
 
@@ -46,5 +46,18 @@ describe('weeklyMessage', () => {
     expect(msg.title).toBe('Your week: 30 deadlines');
     expect(msg.body.length).toBeLessThanOrEqual(170);
     expect(msg.body.endsWith('…')).toBe(true);
+  });
+});
+
+describe('previewWindow ("Preview my week")', () => {
+  const at = (iso: string) => Date.parse(iso);
+  const mon = at('2026-11-30T00:00:00+09:00');
+  it('is this week, Monday to Sunday, on a weekday', () => {
+    expect(previewWindow(at('2026-11-30T14:00:00+09:00'))).toEqual({ weekKey: '2026-11-30', from: mon, to: mon + 7 * 86_400_000 });
+    expect(previewWindow(at('2026-12-05T23:00:00+09:00')).weekKey).toBe('2026-11-30');
+  });
+  it('is the coming week on a Sunday, before and after 8 pm', () => {
+    expect(previewWindow(at('2026-11-29T10:00:00+09:00')).weekKey).toBe('2026-11-30');
+    expect(previewWindow(at('2026-11-29T21:00:00+09:00'))).toEqual(weeklyWindow(at('2026-11-29T21:00:00+09:00')));
   });
 });

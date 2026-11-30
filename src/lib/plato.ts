@@ -19,6 +19,10 @@ export type PlatoDeadline = {
   url: string;
   /** Moodle module, e.g. "assign" or "quiz". */
   kind: string;
+  /** The assignment or quiz itself (Moodle's instance id), to ask PLATO whether it's been done. */
+  instance?: number;
+  /** When PNUtify saw PLATO confirm it was submitted (it then leaves PLATO's to-do list). */
+  finished?: number;
 };
 
 export type PlatoAnnouncement = {
@@ -108,7 +112,8 @@ const text = (html: string) =>
 
 type SiteInfo = { userid: number; fullname: string };
 type Course = { id: number; fullname: string; shortname?: string; visible?: number; hidden?: boolean; enddate?: number };
-type ActionEvent = { id: number; name: string; timesort: number; url?: string; modulename?: string; course?: { id: number; fullname: string } };
+type ActionEvent = { id: number; name: string; timesort: number; url?: string; modulename?: string; instance?: number; course?: { id: number; fullname: string } };
+type CalendarEvent = { id: number; name: string; timestart: number; modulename?: string; instance?: number; eventtype?: string; courseid?: number; url?: string };
 type Forum = { id: number; course: number; type: string };
 type Discussion = { id: number; discussion: number; name?: string; subject?: string; created?: number; timemodified?: number; userfullname?: string; message?: string };
 
@@ -141,8 +146,76 @@ export async function courseModules(token: string, courseId: number): Promise<{ 
   return (Array.isArray(sections) ? sections : []).flatMap((s) => s.modules ?? []).map((m) => ({ id: m.id, name: text(m.name), modname: m.modname }));
 }
 
+/** Did the owner submit this assignment, or finish an attempt at this quiz? null when PLATO won't say. */
+async function isDone(token: string, kind: string, instance: number): Promise<boolean | null> {
+  try {
+    if (kind === 'assign') {
+      const r = await callPlato<{ lastattempt?: { submission?: { status?: string }; teamsubmission?: { status?: string } } }>(token, 'mod_assign_get_submission_status', { assignid: instance });
+      const status = r.lastattempt?.submission?.status ?? r.lastattempt?.teamsubmission?.status;
+      return status === undefined ? null : status === 'submitted';
+    }
+    if (kind === 'quiz') {
+      const r = await callPlato<{ attempts?: unknown[] }>(token, 'mod_quiz_get_user_attempts', { quizid: instance, status: 'finished' });
+      return Array.isArray(r.attempts) ? r.attempts.length > 0 : null;
+    }
+  } catch (e) {
+    if (e instanceof PlatoTokenError) throw e;
+  }
+  return null;
+}
+
+/** Done ones stay in Tasks this long past their due date, then drop off like other finished work. */
+const KEEP_FINISHED_MS = 14 * DAY;
+
+/**
+ * PLATO's to-do list drops an assignment once it's submitted. Rather than let it
+ * vanish from Tasks, PNUtify asks PLATO whether it was done, and keeps it as done:
+ * - ones that were on the list last time and aren't now (if PLATO won't say,
+ *   leaving the list before the due date counts as done);
+ * - assignment/quiz due dates in the owner's courses that aren't on the list
+ *   (only when PLATO confirms, so an assignment with nothing to hand in isn't ticked off).
+ */
+async function finishedDeadlines(
+  token: string,
+  open: PlatoDeadline[],
+  courseEvents: CalendarEvent[],
+  courseName: Map<number, string>,
+  previous: PlatoDeadline[],
+  now: number,
+): Promise<PlatoDeadline[]> {
+  const openIds = new Set(open.map((d) => d.id));
+  const keep = (d: { dueAt: number }) => d.dueAt > now - KEEP_FINISHED_MS;
+  const out: PlatoDeadline[] = previous.filter((d) => d.finished && !openIds.has(d.id) && keep(d));
+  const known = new Set([...openIds, ...out.map((d) => d.id)]);
+
+  const left = previous.filter((d) => !d.finished && !known.has(d.id) && keep(d)).map((d) => ({ d, wasListed: true }));
+  const fromCalendar = courseEvents
+    .filter((e) => (e.modulename === 'assign' || e.modulename === 'quiz') && (e.eventtype === 'due' || e.eventtype === 'close') && e.instance)
+    .map((e) => ({
+      d: {
+        id: `plato_${e.id}`,
+        title: text(e.name).replace(/\s*(마감|종료|is due|due|closes)\s*$/i, '') || text(e.name),
+        course: (e.courseid && courseName.get(e.courseid)) || '',
+        dueAt: e.timestart * 1000,
+        url: e.url || PLATO_BASE,
+        kind: e.modulename as string,
+        instance: e.instance,
+      } satisfies PlatoDeadline,
+      wasListed: false,
+    }))
+    .filter(({ d }) => !known.has(d.id) && keep(d) && !left.some((x) => x.d.id === d.id));
+
+  const candidates = [...left, ...fromCalendar].slice(0, 20);
+  const answers = await Promise.all(candidates.map(({ d }) => (d.instance ? isDone(token, d.kind, d.instance) : Promise.resolve(null))));
+  candidates.forEach(({ d, wasListed }, i) => {
+    const done = answers[i] ?? (wasListed && d.dueAt > now ? true : null);
+    if (done) out.push({ ...d, finished: now });
+  });
+  return out;
+}
+
 /** Everything the Briefing needs from PLATO, in a handful of API calls. */
-export async function fetchPlato(token: string, now = Date.now()): Promise<PlatoData> {
+export async function fetchPlato(token: string, now = Date.now(), previous: PlatoDeadline[] = []): Promise<PlatoData> {
   const site = await callPlato<SiteInfo>(token, 'core_webservice_get_site_info');
   const allCourses = await callPlato<Course[]>(token, 'core_enrol_get_users_courses', { userid: site.userid });
   // Current courses: visible, and not ended more than two weeks ago.
@@ -165,7 +238,22 @@ export async function fetchPlato(token: string, now = Date.now()): Promise<Plato
     dueAt: e.timesort * 1000,
     url: e.url || PLATO_BASE,
     kind: e.modulename || 'activity',
+    instance: e.instance,
   }));
+  // Due dates in the owner's courses, to find work already handed in.
+  const courseEvents =
+    courses.length === 0
+      ? []
+      : await callPlato<{ events?: CalendarEvent[] }>(token, 'core_calendar_get_calendar_events', {
+          events: { courseids: courses.map((c) => c.id) },
+          options: { userevents: 0, siteevents: 0, timestart: Math.floor((now - KEEP_FINISHED_MS) / 1000), timeend: Math.floor((now + 60 * DAY) / 1000) },
+        })
+          .then((r) => r.events ?? [])
+          .catch((e) => {
+            if (e instanceof PlatoTokenError) throw e;
+            return [] as CalendarEvent[];
+          });
+  deadlines.push(...(await finishedDeadlines(token, deadlines, courseEvents, courseName, previous, now)));
 
   // Course announcements: the "news" forum of each current course, last 3 weeks.
   let announcements: PlatoAnnouncement[] = [];

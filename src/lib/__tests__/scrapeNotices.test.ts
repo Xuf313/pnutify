@@ -204,3 +204,12 @@ describe('boards on PNU\'s CMS/Board system (e.g. the university-wide board)', (
     expect(mayBeCutOff({ source: 'cse', title: '[학생과] 국가장학금 1차 신청 기간...' })).toBe(true);
   });
 });
+
+describe('titles encoded twice by the board', () => {
+  it('decodes what parsing left behind', async () => {
+    const { cleanTitle } = await import('../scrapeNotices');
+    expect(cleanTitle('Giveaway for PNU Int&apos;l Students')).toBe("Giveaway for PNU Int'l Students");
+    expect(cleanTitle('R&amp;D 설명회 &quot;안내&quot; &#40;필독&#41; &#x2665;')).toBe('R&D 설명회 "안내" (필독) ♥');
+    expect(cleanTitle('A & B &notanentity; 새글')).toBe('A & B &notanentity;');
+  });
+});

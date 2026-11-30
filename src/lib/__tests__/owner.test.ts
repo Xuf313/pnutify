@@ -158,6 +158,79 @@ describe('PLATO client', () => {
   });
 });
 
+describe('PLATO: handed-in work stays, as done', () => {
+  const DAYMS = 86_400_000;
+  /** A fake PLATO: `todo` is its to-do list; `submitted` the assignment/quiz instances handed in; `calendar` the courses' due dates. */
+  function platoWith(opts: { todo: number[]; submitted: number[]; calendar?: number[]; noStatus?: boolean }) {
+    const ev = (n: number) => ({ id: n, name: `HW${n} is due`, timesort: sec(NOW + n * DAYMS), timestart: sec(NOW + n * DAYMS), url: `https://plato.pusan.ac.kr/mod/assign/view.php?id=${n}`, modulename: 'assign', eventtype: 'due', instance: 100 + n, courseid: 1, course: { id: 1, fullname: '자료구조' } });
+    return stubJsonFetch((_url, b) => {
+      switch (b.get('wsfunction')) {
+        case 'core_webservice_get_site_info':
+          return { userid: 7, fullname: 'Test Student' };
+        case 'core_enrol_get_users_courses':
+          return [{ id: 1, fullname: '자료구조', visible: 1 }];
+        case 'core_calendar_get_action_events_by_timesort':
+          return { events: opts.todo.map(ev) };
+        case 'core_calendar_get_calendar_events':
+          return { events: (opts.calendar ?? []).map(ev) };
+        case 'mod_assign_get_submission_status':
+          if (opts.noStatus) return { exception: 'x', errorcode: 'nopermission' };
+          return { lastattempt: { submission: { status: opts.submitted.includes(Number(b.get('assignid'))) ? 'submitted' : 'new' } } };
+        case 'mod_forum_get_forums_by_courses':
+          return [];
+        default:
+          return { exception: 'x', errorcode: 'unknown' };
+      }
+    });
+  }
+
+  it('keeps an assignment that left the to-do list as finished when PLATO says it was submitted', async () => {
+    platoWith({ todo: [1, 2], submitted: [] });
+    const first = await fetchPlato('tok-1', NOW);
+    expect(first.deadlines.map((d) => [d.id, d.finished ?? null])).toEqual([
+      ['plato_1', null],
+      ['plato_2', null],
+    ]);
+    // HW1 handed in: PLATO drops it from the to-do list.
+    platoWith({ todo: [2], submitted: [101] });
+    const second = await fetchPlato('tok-1', NOW + 60_000, first.deadlines);
+    expect(second.deadlines.map((d) => [d.id, d.finished ?? null])).toEqual([
+      ['plato_1', NOW + 60_000],
+      ['plato_2', null],
+    ]);
+    // And it stays done on later syncs, without asking again.
+    const fetchMock = platoWith({ todo: [2], submitted: [101] });
+    const third = await fetchPlato('tok-1', NOW + 120_000, second.deadlines);
+    expect(third.deadlines.find((d) => d.id === 'plato_1')?.finished).toBe(NOW + 60_000);
+    expect(fetchMock.mock.calls.filter(([, i]) => String((i as RequestInit).body).includes('mod_assign_get_submission_status'))).toHaveLength(0);
+  });
+
+  it('finds work handed in before PNUtify saw it, but only when PLATO confirms', async () => {
+    platoWith({ todo: [3], submitted: [101], calendar: [1, 2, 3] });
+    const data = await fetchPlato('tok-1', NOW);
+    // HW1 submitted: done. HW2 isn't on the to-do list but wasn't submitted (nothing to hand in?): left out.
+    expect(data.deadlines.map((d) => [d.id, Boolean(d.finished)])).toEqual([
+      ['plato_1', true],
+      ['plato_3', false],
+    ]);
+  });
+
+  it("counts leaving the to-do list before the due date as done when PLATO won't say", async () => {
+    platoWith({ todo: [1, 2], submitted: [] });
+    const first = await fetchPlato('tok-1', NOW);
+    platoWith({ todo: [2], submitted: [], noStatus: true });
+    const second = await fetchPlato('tok-1', NOW + 60_000, first.deadlines);
+    expect(second.deadlines.find((d) => d.id === 'plato_1')?.finished).toBe(NOW + 60_000);
+  });
+
+  it('shows done in Tasks, without reminders, and can still be un-ticked', async () => {
+    const { externalTasks } = await import('../client/owner');
+    const d = { checkedAt: NOW, nespa: { configured: false, ok: false }, plato: { configured: true, ok: true, data: { name: 'x', courses: [], announcements: [], deadlines: [{ id: 'plato_1', title: 'HW1', course: '자료구조', dueAt: NOW + DAYMS, url: 'u', kind: 'assign', finished: NOW }] } } };
+    expect(externalTasks(d, {}, NOW)[0].status).toBe('completed');
+    expect(externalTasks(d, { plato_1: { done: false, at: NOW } }, NOW)[0].status).toBe('pending');
+  });
+});
+
 describe('owner sync', () => {
   beforeEach(() => {
     process.env.PLATO_ID = 'id';

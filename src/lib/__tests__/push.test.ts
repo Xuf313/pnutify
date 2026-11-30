@@ -7,6 +7,7 @@ import { refreshNotices, BOARD_DOWN_ALERT_MS, CORE_FULL_MS, DEPT_FULL_MS, NOTICE
 import * as scrape from '../scrapeNotices';
 import { OWNER_KEYS } from '../owner';
 import { linkCalendar } from '../platoCalendar';
+import { POST as previewWeekRoute } from '../../app/api/push/weekly-preview/route';
 import type { NoticeSource, ScrapedNotice } from '../scrapeNotices';
 
 vi.mock('web-push', () => ({ default: { setVapidDetails: vi.fn(), sendNotification: vi.fn() } }));
@@ -495,5 +496,33 @@ describe('owner mode', () => {
     await runNotificationCycle(T0 + MIN);
     // the usual 6, plus reading the owner's sync time
     expect(redis.commands).toBeLessThanOrEqual(7);
+  });
+});
+
+describe('"Preview my week"', () => {
+  const call = (deviceId: string) =>
+    previewWeekRoute(new Request('https://www.pnutify.app/api/push/weekly-preview', { method: 'POST', body: JSON.stringify({ deviceId }) }));
+  afterEach(() => vi.useRealTimers());
+
+  it("sends this week's preview from the device's own deadlines, and shows it, even with Weekly preview off", async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-30T14:00:00+09:00'), toFake: ['Date'] });
+    const due = (iso: string) => Date.parse(iso);
+    addDevice('my-phone-1234', { weekly: false }, [
+      { id: 'a', title: 'OS homework', dueDate: due('2026-12-01T00:00:00+09:00') }, // Monday night, midnight
+      { id: 'b', title: 'Quiz 3', dueDate: due('2026-12-03T14:00:00+09:00') },
+      { id: 'c', title: 'Next week', dueDate: due('2026-12-08T10:00:00+09:00') },
+    ]);
+    const res = await call('my-phone-1234');
+    const body = await res.json();
+    expect(body).toEqual({ title: 'Your week: 2 deadlines', body: 'Mon: OS homework · Thu: Quiz 3', sent: true });
+    expect(sentTo('my-phone-1234')).toEqual([{ title: 'Your week: 2 deadlines', body: 'Mon: OS homework · Thu: Quiz 3', url: '/?tab=briefing', tag: 'weekly-preview' }]);
+
+    // Once a minute at most.
+    expect((await call('my-phone-1234')).status).toBe(429);
+  });
+
+  it('still shows the text on a device without alerts', async () => {
+    const res = await call('nosub-device-1234');
+    expect(await res.json()).toEqual({ title: 'Your week: nothing due', body: 'No deadlines from Monday to Sunday. Enjoy it!', sent: false });
   });
 });

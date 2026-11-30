@@ -64,7 +64,7 @@ export async function alertStatus(deviceId: string, now = Date.now()): Promise<A
   const sent = new Set(Array.isArray(notified) ? (notified as string[]) : []);
   const done = new Set(Object.entries(state.external).filter(([, x]) => x.done).map(([id]) => id));
   const items: { id: string; title: string; source: UpcomingReminder['source']; dueAt: number }[] = [
-    ...(data?.plato.data?.deadlines ?? []).map((d) => ({ id: d.id, title: d.title, source: 'PLATO' as const, dueAt: d.dueAt })),
+    ...(data?.plato.data?.deadlines ?? []).filter((d) => !d.finished).map((d) => ({ id: d.id, title: d.title, source: 'PLATO' as const, dueAt: d.dueAt })),
     ...(data?.nespa.data?.assignments ?? [])
       .filter((a) => a.dueAt !== null && !a.score)
       .map((a) => ({ id: a.id, title: a.title, source: 'NESPA' as const, dueAt: a.dueAt as number })),
