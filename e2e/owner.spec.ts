@@ -53,3 +53,25 @@ test('a quiet week still gets a class summary, pointing at the last announcement
   await expect(classes.getByRole('button', { name: '중간고사 강의실 변경 안내' })).toBeVisible();
   await expect(brief.locator('.brief-blurb')).toContainText('No new class announcements this week.');
 });
+
+test('Notices has a Classes tab with PLATO and NESPA announcements', async ({ page }) => {
+  await page.goto('/?tab=notices');
+  const main = visible(page, 'main');
+  const tab = main.getByRole('tab', { name: /Classes/ });
+  await expect(tab).toContainText('1');
+  await tab.click();
+  const list = main.getByRole('list', { name: 'Class announcements' });
+  await expect(list.getByText('중간고사 강의실 변경 안내')).toBeVisible();
+  await expect(list.getByText('201호에서 진행합니다.')).toBeVisible();
+  await expect(list.getByText(/PLATO · 운영체제/)).toBeVisible();
+  // Board notices aren't mixed in.
+  await expect(list.getByText('Visa document review hours')).toHaveCount(0);
+});
+
+test("the Briefing says when PLATO's class announcements couldn't be read", async ({ page }) => {
+  const data = ownerData();
+  (data.data.plato.data as { announcementsError?: string }).announcementsError = "Couldn't read PLATO class announcements: PLATO answered 503";
+  await page.route('**/api/owner/data', (r) => r.fulfill({ json: data }));
+  await page.goto('/');
+  await expect(visible(page, '.brief').getByText("Couldn't read PLATO class announcements: PLATO answered 503")).toBeVisible();
+});

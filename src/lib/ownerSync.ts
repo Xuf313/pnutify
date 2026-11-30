@@ -1,7 +1,8 @@
 import type { Redis } from '@upstash/redis';
 import { getRedis, withLock } from './redis';
 import { nespaConfigured, OWNER_KEYS, ownerEnabled, platoConfigured, seal, unseal } from './owner';
-import { fetchPlato, platoLogin, PlatoLoginError, PlatoTokenError, type PlatoData } from './plato';
+import { courseModules, fetchPlato, platoLogin, PlatoLoginError, PlatoTokenError, type PlatoAnnouncement, type PlatoData } from './plato';
+import { fetchBoardAnnouncements, findCourseBoards, platoWebLogin, PlatoSessionError, PlatoWebLoginError, type CourseBoard, type Jar } from './platoBoards';
 import { fetchNespa, nespaLogin, NespaLoginError, type NespaData } from './nespa';
 
 /** PLATO and NESPA are re-read at most this often (cron), or on request from an owner device. */
@@ -33,6 +34,59 @@ export async function getOwnerData(): Promise<OwnerData | null> {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Unknown error').slice(0, 200);
 
+/**
+ * Course 공지사항 from PLATO's own boards. Uses a stored website session and
+ * signs in again only when it has ended; a rejected login pauses this for
+ * 6 hours. Never throws: a problem comes back as `error`, with the last posts kept.
+ */
+async function platoBoardPosts(
+  redis: Redis,
+  token: string,
+  courses: PlatoData['courses'],
+  prev: PlatoData | undefined,
+  now: number,
+): Promise<{ posts: PlatoAnnouncement[]; error?: string }> {
+  const kept = (prev?.announcements ?? []).filter((a) => a.id.startsWith('platoub_'));
+  const blockedUntil = Number(await redis.get(OWNER_KEYS.platoWebBlockedUntil).catch(() => 0)) || 0;
+  if (blockedUntil > now) return { posts: kept, error: prev?.announcementsError };
+  if (courses.length === 0) return { posts: [] };
+  const login = async () => {
+    const jar = await platoWebLogin(process.env.PLATO_ID!, process.env.PLATO_PW!);
+    await redis.set(OWNER_KEYS.platoWeb, seal(JSON.stringify(jar)), { ex: 7 * 86_400 });
+    return jar;
+  };
+  const known = new Map((prev?.announcements ?? []).filter((a) => a.excerpt).map((a) => [a.id, a.excerpt]));
+  const read = async (jar: Jar) => {
+    // Which board is each course's 공지사항 changes rarely: worked out once a day.
+    const key = courses.map((c) => c.id).join(',');
+    const cached = await redis.get<{ key: string; boards: CourseBoard[] }>(OWNER_KEYS.platoBoards).catch(() => null);
+    let boards = cached?.key === key ? cached.boards : null;
+    if (!boards) {
+      boards = await findCourseBoards((id) => courseModules(token, id), jar, courses);
+      await redis.set(OWNER_KEYS.platoBoards, { key, boards }, { ex: 86_400 });
+    }
+    return fetchBoardAnnouncements(jar, boards, now, known);
+  };
+  try {
+    const stored = unseal(await redis.get<string>(OWNER_KEYS.platoWeb));
+    let jar: Jar = stored ? (JSON.parse(stored) as Jar) : await login();
+    try {
+      return { posts: await read(jar) };
+    } catch (e) {
+      if (!(e instanceof PlatoSessionError) || !stored) throw e;
+      jar = await login();
+      return { posts: await read(jar) };
+    }
+  } catch (e) {
+    if (e instanceof PlatoWebLoginError) {
+      await redis.del(OWNER_KEYS.platoWeb);
+      await redis.set(OWNER_KEYS.platoWebBlockedUntil, now + LOGIN_BACKOFF_MS, { ex: Math.ceil(LOGIN_BACKOFF_MS / 1000) });
+      return { posts: kept, error: "PLATO's website rejected PLATO_ID / PLATO_PW, so class announcements are missing. PNUtify tries again in 6 hours." };
+    }
+    return { posts: kept, error: `Couldn't read PLATO class announcements: ${message(e)}` };
+  }
+}
+
 async function syncPlato(redis: Redis, now: number, prev: SourceState<PlatoData> | undefined): Promise<SourceState<PlatoData>> {
   if (!platoConfigured()) return { configured: false, ok: false };
   const kept = { configured: true, data: prev?.data, syncedAt: prev?.syncedAt };
@@ -54,6 +108,13 @@ async function syncPlato(redis: Redis, now: number, prev: SourceState<PlatoData>
       token = await login();
       data = await fetchPlato(token, now);
     }
+    const boards = await platoBoardPosts(redis, token, data.courses, prev?.data, now);
+    const seen = new Set<string>();
+    data.announcements = [...boards.posts, ...data.announcements]
+      .filter((a) => !seen.has(`${a.course}|${a.title}`) && seen.add(`${a.course}|${a.title}`))
+      .sort((a, b) => b.postedAt - a.postedAt)
+      .slice(0, 20);
+    if (boards.error) data.announcementsError = boards.error;
     return { configured: true, ok: true, data, syncedAt: now };
   } catch (e) {
     if (e instanceof PlatoLoginError) {

@@ -54,6 +54,7 @@ export type PlatoData = {
   courses: { id: number; name: string }[];
   deadlines: { id: string; title: string; course: string; dueAt: number; url: string; kind: string }[];
   announcements: { id: string; title: string; course: string; author: string; postedAt: number; url: string; excerpt: string }[];
+  announcementsError?: string;
 };
 
 export type NespaData = {

@@ -213,6 +213,117 @@ describe('owner sync', () => {
   });
 });
 
+describe("owner sync: PLATO's 공지사항 boards", () => {
+  beforeEach(() => {
+    process.env.PLATO_ID = 'id';
+    process.env.PLATO_PW = 'pw';
+  });
+
+  const boardHtml = (bwid: number, title: string, at: string) => `
+    <form id="ubboard-list-form"><div class="grid-table">
+      <div class="grid-row grid-row-header"><div class="grid-cell grid-cell-subject">제목</div></div>
+      <div class="grid-row">
+        <div class="grid-cell grid-cell-subject"><a href="https://plato.pusan.ac.kr/mod/ubboard/article.php?bwid=${bwid}&amp;id=900"><div class="text-truncate text">${title}</div></a></div>
+        <div class="grid-cell grid-cell-writer"><div class="csms-user-picture"><div class="text-truncate">김교수</div></div></div>
+        <div class="grid-cell grid-cell-date"><span title="${at}">${at.slice(0, 10)}</span></div>
+      </div>
+    </div></form>`;
+
+  /** PLATO's web service (JSON) and website (HTML) together. `session` is the cookie the website accepts now. */
+  function fakePlatoSite(opts: { session: { value: string }; password?: string; posts: () => string }) {
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+    const page = (body: string, cookie?: string) => new Response(body, { status: 200, headers: cookie ? { 'set-cookie': `MoodleSession=${cookie}; path=/` } : {} });
+    const to = (location: string, cookie?: string) => new Response(null, { status: 303, headers: { location, ...(cookie ? { 'set-cookie': `MoodleSession=${cookie}; path=/` } : {}) } });
+    const fn = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      const body = new URLSearchParams(String(init?.body ?? ''));
+      const cookie = new Headers(init?.headers).get('cookie') ?? '';
+      if (u.pathname === '/login/token.php') return json({ token: 'tok-1' });
+      if (u.pathname === '/webservice/rest/server.php') {
+        switch (body.get('wsfunction')) {
+          case 'core_webservice_get_site_info':
+            return json({ userid: 7, fullname: 'Test Student' });
+          case 'core_enrol_get_users_courses':
+            return json([{ id: 1, fullname: '운영체제', visible: 1 }]);
+          case 'core_calendar_get_action_events_by_timesort':
+            return json({ events: [] });
+          case 'mod_forum_get_forums_by_courses':
+            return json([]);
+          case 'core_course_get_contents':
+            return json([{ modules: [{ id: 899, name: '강의 Q&amp;A', modname: 'ubboard' }, { id: 900, name: '공지사항', modname: 'ubboard' }] }]);
+          default:
+            return json({ exception: 'x', errorcode: 'unknown' });
+        }
+      }
+      if (u.pathname === '/login/index.php') {
+        if (init?.method === 'POST') {
+          if (body.get('password') !== (opts.password ?? 'pw')) return to('https://plato.pusan.ac.kr/login/index.php?errorcode=3');
+          opts.session.value = `s${Math.random().toString(36).slice(2, 8)}`;
+          return to('https://plato.pusan.ac.kr/login/index.php?testsession=7', opts.session.value);
+        }
+        if (u.searchParams.has('testsession')) return to('https://plato.pusan.ac.kr/my/');
+        return page('<input type="hidden" name="logintoken" value="lt">', 'anon');
+      }
+      const signedIn = cookie.includes(`MoodleSession=${opts.session.value}`);
+      if (!signedIn) return to('https://plato.pusan.ac.kr/login/index.php');
+      if (u.pathname === '/my/') return page('<a href="/login/logout.php">로그아웃</a>');
+      if (u.pathname === '/mod/ubboard/view.php') return page(opts.posts());
+      if (u.pathname === '/mod/ubboard/article.php') return page('<div class="article-content"><div class="text_to_html"><p>12월 3일 수업은 휴강입니다.</p></div></div>');
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+  const webLogins = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.filter(([u, i]) => String(u).endsWith('/login/index.php') && (i as RequestInit)?.method === 'POST').length;
+
+  it("reads the course's 공지사항 board, signing in once and reusing the session", async () => {
+    const session = { value: '' };
+    const fn = fakePlatoSite({ session, posts: () => boardHtml(5001, '12/3 휴강 안내', '2026-11-19 09:30:00') });
+    const data = await syncOwner(NOW);
+    expect(data?.plato.data?.announcementsError).toBeUndefined();
+    expect(data?.plato.data?.announcements).toEqual([
+      {
+        id: 'platoub_5001',
+        title: '12/3 휴강 안내',
+        course: '운영체제',
+        author: '김교수',
+        postedAt: Date.parse('2026-11-19T09:30:00+09:00'),
+        url: 'https://plato.pusan.ac.kr/mod/ubboard/article.php?id=900&bwid=5001',
+        excerpt: '12월 3일 수업은 휴강입니다.',
+      },
+    ]);
+    expect(webLogins(fn)).toBe(1);
+    // The session is stored encrypted, never the password.
+    expect(JSON.stringify([...redis.kv.values()])).not.toContain(session.value);
+
+    await syncOwner(NOW + 30 * 60_000);
+    expect(webLogins(fn)).toBe(1);
+  });
+
+  it('signs in again when the session has ended', async () => {
+    const session = { value: '' };
+    const fn = fakePlatoSite({ session, posts: () => boardHtml(5001, '12/3 휴강 안내', '2026-11-19 09:30:00') });
+    await syncOwner(NOW);
+    session.value = 'expired-on-the-server';
+    const data = await syncOwner(NOW + 30 * 60_000);
+    expect(webLogins(fn)).toBe(2);
+    expect(data?.plato.data?.announcements.map((a) => a.id)).toEqual(['platoub_5001']);
+  });
+
+  it('pauses for 6 hours after a rejected login, and says why in the Briefing data', async () => {
+    const session = { value: '' };
+    const fn = fakePlatoSite({ session, password: 'other', posts: () => '' });
+    const data = await syncOwner(NOW);
+    expect(data?.plato.ok).toBe(true);
+    expect(data?.plato.data?.announcementsError).toMatch(/rejected PLATO_ID \/ PLATO_PW/);
+    await syncOwner(NOW + 30 * 60_000);
+    await syncOwner(NOW + 5 * 60 * 60_000);
+    expect(webLogins(fn)).toBe(1);
+    await syncOwner(NOW + 7 * 60 * 60_000);
+    expect(webLogins(fn)).toBe(2);
+  });
+});
+
 // ---------- NESPA ----------
 
 describe('NESPA', () => {

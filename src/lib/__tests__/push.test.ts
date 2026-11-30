@@ -452,6 +452,22 @@ describe('owner mode', () => {
     expect(sentTo('mine')).toHaveLength(1);
   });
 
+  it("doesn't alert about what's already on PLATO's 공지사항 boards the first time they're read, then alerts on new posts", async () => {
+    addDevice('mine', { courses: true });
+    redis.sets.set(OWNER_KEYS.devices, new Set(['mine']));
+    const post = (n: number, at: number) => ({ id: `platoub_${n}`, title: `Post ${n}`, course: 'OS', author: 'Prof', postedAt: at, url: 'https://plato.pusan.ac.kr/x', excerpt: '' });
+    await runNotificationCycle(T0);
+
+    // The first run that reads the boards: two recent posts were already there.
+    ownerFixture = { plato: plato([], [post(1, T0 - 30 * MIN), post(2, T0 - 10 * MIN)]), nespa };
+    await runNotificationCycle(T0 + 21 * MIN);
+    expect(sentTo('mine')).toEqual([]);
+
+    ownerFixture = { plato: plato([], [post(3, T0 + 30 * MIN), post(1, T0 - 30 * MIN), post(2, T0 - 10 * MIN)]), nespa };
+    await runNotificationCycle(T0 + 42 * MIN);
+    expect(sentTo('mine').map((x) => x.tag)).toEqual(['platoub_3']);
+  });
+
   it('adds PLATO deadlines to owner reminders, skipping ones marked done', async () => {
     const due = T0 + 50 * MIN;
     ownerFixture = {

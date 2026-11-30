@@ -21,6 +21,10 @@ export const OWNER_KEYS = {
   failedUnlocks: 'owner:failed-unlocks',
   platoToken: 'owner:plato-token',
   nespaSession: 'owner:nespa-session',
+  /** PLATO website session (for course 공지사항 boards), its boards, and a pause after a rejected login. */
+  platoWeb: 'owner:plato-web-session',
+  platoBoards: 'owner:plato-boards',
+  platoWebBlockedUntil: 'owner:plato-web-blocked-until',
   data: 'owner:data',
   state: 'owner:state',
   pushed: 'owner:pushed-ids',

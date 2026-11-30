@@ -216,6 +216,8 @@ export async function runNotificationCycle(now = Date.now()): Promise<RunReport>
         let pushedOwner = await redis.get<string[]>(OWNER_KEYS.pushed);
         // First run: everything already there counts as seen.
         if (!Array.isArray(pushedOwner)) pushedOwner = items.map((i) => i.id);
+        // The first time PLATO's own 공지사항 boards are read, what's already there counts as seen too.
+        else if (!pushedOwner.some((id) => id.startsWith('platoub_'))) pushedOwner = [...pushedOwner, ...items.filter((i) => i.id.startsWith('platoub_')).map((i) => i.id)];
         const seen = new Set(pushedOwner);
         ownerFresh = items.filter((i) => !seen.has(i.id) && (i.postedAt === null || now - i.postedAt <= NOTICE_POST_MAX_AGE_MS));
         const current = new Set(items.map((i) => i.id));

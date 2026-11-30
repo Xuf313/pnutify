@@ -774,6 +774,12 @@ function App() {
           onMarkAllRead={markAllRead}
           onRetry={() => fetchNotices()}
           openSettings={() => openSettings("alerts")}
+          posts={posts}
+          classesOn={Boolean(isOwner && ownerData && (ownerData.plato.configured || ownerData.nespa.configured))}
+          onOpenPost={(post) => {
+            markRead([post.id]);
+            window.open(post.url, "_blank", "noopener,noreferrer");
+          }}
         />
       )}
       {tab === "tasks" && (
