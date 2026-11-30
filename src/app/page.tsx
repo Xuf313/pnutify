@@ -845,8 +845,9 @@ function App() {
       </div>
 
       {/* ---------- tablet / desktop ---------- */}
-      <div className="hidden md:flex h-[100dvh] overflow-hidden">
-        <aside className="w-64 lg:w-72 shrink-0 flex flex-col border-r-2 border-border bg-card">
+      {/* Pinned to the window and clipped, so neither the page nor a focus jump can shift it: only <main> scrolls. */}
+      <div className="hidden md:flex fixed inset-0 overflow-clip">
+        <aside className="w-64 lg:w-72 shrink-0 min-h-0 overflow-y-auto flex flex-col border-r-2 border-border bg-card">
           <div className="px-6 pt-8 pb-6 border-b-2 border-dashed border-border/30">
             <div className="washi-tape text-[11px] font-extrabold tracking-widest px-3 py-1 inline-block mb-4 -rotate-1">부산대학교</div>
             <div className="flex items-center gap-3">

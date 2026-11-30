@@ -66,7 +66,18 @@ export function parseBoardDate(text: string): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-export const cleanTitle = (t: string) => t.replace(/새글/g, ' ').replace(/\bNEW\b/g, ' ').replace(/\s+/g, ' ').trim();
+const ENTITIES: Record<string, string> = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>', nbsp: ' ' };
+/** Some boards encode titles twice ("Int&amp;apos;l"), so one "&apos;" is still there after parsing. */
+const decodeLeftovers = (t: string) =>
+  t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+    }
+    return ENTITIES[e.toLowerCase()] ?? m;
+  });
+export const cleanTitle = (t: string) =>
+  decodeLeftovers(t).replace(/새글/g, ' ').replace(/\bNEW\b/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Small stable string hash (FNV-1a, base36) for notices that have no article id. */
 function hash(s: string): string {
