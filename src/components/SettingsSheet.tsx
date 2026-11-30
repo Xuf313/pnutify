@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, CalendarDays, CircleCheck, Copy, Link2, Newspaper, Download, ExternalLink, KeyRound, LogOut, Palette, RefreshCw, Send, Share, ShieldCheck, Smartphone, SquarePlus, Stethoscope, TriangleAlert } from "lucide-react";
+import { Bell, BookOpen, CircleCheck, Copy, Link2, Newspaper, Download, ExternalLink, KeyRound, LogOut, Palette, RefreshCw, Send, Share, ShieldCheck, Smartphone, SquarePlus, Stethoscope, TriangleAlert } from "lucide-react";
 import { cn, Sheet, Switch } from "./ui";
-import { anyAlertOn, isIOS, isStandalone, previewWeek, pushSupport, sendTest } from "@/lib/client/push";
+import { anyAlertOn, isIOS, isStandalone, pushSupport, sendTest } from "@/lib/client/push";
 import { formatDue, relative } from "@/lib/client/time";
 import { fetchAlertStatus, type AlertStatus } from "@/lib/client/owner";
 import { BOARDS, THEMES, type AlertCategories, type BoardInfo, type NoticeSource, type OwnerData, type OwnerSource, type Theme } from "@/lib/client/types";
@@ -89,16 +89,6 @@ export function SettingsSheet(p: Props) {
     }
   };
 
-  const [weekPreview, setWeekPreview] = useState<{ title: string; body: string; sent: boolean } | null>(null);
-  const preview = async () => {
-    setBusy("preview");
-    setMessage(null);
-    const r = await previewWeek();
-    setWeekPreview(r);
-    if (!r) setMessage("Couldn't build the preview right now. Try again in a minute.");
-    setBusy(null);
-  };
-
   const test = async () => {
     setBusy("test");
     setMessage(null);
@@ -151,25 +141,10 @@ export function SettingsSheet(p: Props) {
               ))}
             </ul>
           )}
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            {anyOn && support.ok && (
-              <button onClick={test} disabled={busy !== null} className="text-sm font-bold text-primary flex items-center gap-1.5 hover:underline disabled:opacity-50">
-                <Send size={14} /> Send me a test alert
-              </button>
-            )}
-            <button onClick={preview} disabled={busy !== null} className="text-sm font-bold text-primary flex items-center gap-1.5 hover:underline disabled:opacity-50">
-              <CalendarDays size={14} /> Preview my week
+          {anyOn && support.ok && (
+            <button onClick={test} disabled={busy !== null} className="mt-2 text-sm font-bold text-primary flex items-center gap-1.5 hover:underline disabled:opacity-50">
+              <Send size={14} /> Send me a test alert
             </button>
-          </div>
-          {weekPreview && (
-            <div role="status" className="mt-2 rounded-xl border-2 border-border bg-muted p-3">
-              <p className="text-xs font-bold text-muted-foreground mb-1">
-                {weekPreview.sent ? "Sent to this device. It reads:" : "Your weekly preview would read:"}
-              </p>
-              <p className="font-bold text-foreground">{weekPreview.title}</p>
-              <p className="text-sm text-foreground">{weekPreview.body}</p>
-              {!p.alerts.weekly && <p className="mt-1 text-xs font-bold text-muted-foreground">Turn on Weekly preview above to get this every Sunday at 8 pm.</p>}
-            </div>
           )}
           {message && (
             <p role="status" className="mt-2 text-sm font-bold text-foreground">

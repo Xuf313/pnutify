@@ -27,20 +27,6 @@ export function weeklyWindow(now: number): WeekWindow | null {
   return { weekKey: kstDate(monday), from: monday, to: monday + 7 * DAY };
 }
 
-/**
- * The week a preview asked for now would cover: the coming week on a Sunday,
- * otherwise this week, Monday to Sunday.
- */
-export function previewWindow(now: number): WeekWindow {
-  const sunday = weeklyWindow(now);
-  if (sunday) return sunday;
-  const k = new Date(now + KST);
-  const today = Date.parse(`${kstDate(now)}T00:00:00+09:00`);
-  const dow = k.getUTCDay();
-  const monday = dow === 0 ? today + DAY : today - ((dow + 6) % 7) * DAY;
-  return { weekKey: kstDate(monday), from: monday, to: monday + 7 * DAY };
-}
-
 type Due = { title: string; dueDate: number };
 
 /** "Your week: 3 deadlines" with "Mon: A · Wed: B, C" (or a quiet-week message). */

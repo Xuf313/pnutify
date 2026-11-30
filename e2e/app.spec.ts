@@ -45,7 +45,7 @@ test.describe('Briefing', () => {
 });
 
 test.describe('Deadlines in the Briefing', () => {
-  test('a deadline at midnight tonight is D-DAY; Looking ahead starts tomorrow with the next two, the rest in Calendar', async ({ page }) => {
+  test('a deadline at midnight tonight is D-DAY; Looking ahead shows the next 7 days from tomorrow and a day\'s deadlines', async ({ page }) => {
     const DAY = 86_400_000;
     const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
     const startOfToday = Date.parse(`${today}T00:00:00+09:00`);
@@ -54,8 +54,8 @@ test.describe('Deadlines in the Briefing', () => {
       task('t0', 'Tonight at midnight', startOfToday + DAY), // 12:00 AM tomorrow = the end of today
       task('t1', 'Tomorrow lab', startOfToday + DAY + 15 * 3_600_000),
       task('t2', 'Essay draft', startOfToday + 2 * DAY + 10 * 3_600_000),
-      task('t3', 'Quiz 4', startOfToday + 3 * DAY + 10 * 3_600_000),
-      task('t4', 'Slides', startOfToday + 5 * DAY + 10 * 3_600_000),
+      task('t3', 'Quiz 4', startOfToday + 2 * DAY + 13 * 3_600_000),
+      task('t4', 'Slides', startOfToday + 2 * DAY + 18 * 3_600_000),
     ];
     await page.addInitScript((t) => localStorage.setItem('tasks_v3', JSON.stringify(t)), tasks);
     await page.goto('/');
@@ -66,14 +66,22 @@ test.describe('Deadlines in the Briefing', () => {
     await expect(brief.locator('.brief-dayparts')).toContainText('Midnight');
 
     const ahead = brief.locator('section[aria-labelledby="brief-ahead"]');
-    await expect(ahead.getByRole('heading')).toContainText('4 deadlines after today');
-    const rows = ahead.getByRole('list', { name: 'Next deadlines' }).getByRole('listitem');
+    const pills = ahead.getByRole('group', { name: 'The next 7 days' }).getByRole('button');
+    await expect(pills).toHaveCount(7);
+    // Starts tomorrow, and tomorrow is picked (the first day with something due).
+    await expect(pills.first()).toContainText('Tmrw');
+    await expect(pills.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(ahead.getByRole('list', { name: 'Due tomorrow' }).getByRole('listitem')).toHaveCount(1);
+    await expect(ahead.getByRole('list', { name: 'Due tomorrow' })).toContainText('Tomorrow lab');
+    await expect(ahead.getByRole('list', { name: 'Due tomorrow' })).toContainText('D-1');
+
+    // The day after has three: two here, the rest in the Calendar.
+    await pills.nth(1).click();
+    const rows = ahead.getByRole('list', { name: /^Due on / }).getByRole('listitem');
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toContainText('Tomorrow lab');
-    await expect(rows.nth(0)).toContainText('D-1');
-    await expect(rows.nth(1)).toContainText('Essay draft');
-    await ahead.getByRole('button', { name: /2 more in Calendar/ }).click();
-    await expect(visible(page, 'main').getByText('Quiz 4')).toBeVisible();
+    await expect(rows.nth(0)).toContainText('Essay draft');
+    await ahead.getByRole('button', { name: /1 more in Calendar/ }).click();
+    await expect(visible(page, 'main').getByText('Slides')).toBeVisible();
 
     await page.goto('/?tab=tasks');
     const row = visible(page, 'main').getByRole('listitem').filter({ hasText: 'Tonight at midnight' });
