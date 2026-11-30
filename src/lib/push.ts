@@ -14,7 +14,7 @@ import { OWNER_KEYS, ownerEnabled, type LastPush } from './owner';
 import { boardBySource } from './scrapeNotices';
 import { isKnownBoard } from './boardList';
 import { weeklyMessage, weeklyWindow } from './weekly';
-import { CAL_KEYS, refreshCalendars, withCalendar, type CalendarDeadline, type CalendarRefresh } from './platoCalendar';
+import { refreshCalendars, withCalendar, type CalendarRefresh } from './platoCalendar';
 import { getOwnerData, getOwnerState, ownerDataStale, syncOwner, type OwnerData } from './ownerSync';
 
 /**
@@ -124,29 +124,6 @@ function externalTasks(d: OwnerData | null, done: Set<string>, now: number): Sto
     .filter((a) => a.dueAt !== null && !a.score)
     .map((a) => ({ id: a.id, title: a.title, course: 'NESPA', dueDate: a.dueAt as number }));
   return [...plato, ...nespa].filter((t) => !done.has(t.id) && t.dueDate > now);
-}
-
-/**
- * One device's deadlines right now, from the same sources the weekly preview
- * uses: the tasks its app uploaded, its PLATO calendar link, and on owner
- * devices the owner's PLATO/NESPA deadlines.
- */
-export async function deviceDeadlines(redis: NonNullable<ReturnType<typeof getRedis>>, deviceId: string, now: number): Promise<{ title: string; dueDate: number }[]> {
-  const [raw, entry, owner] = await Promise.all([
-    redis.get<StoredTask[]>(KEYS.tasks(deviceId)).catch(() => null),
-    redis.get<{ deadlines: CalendarDeadline[]; clientSeenAt: number; error?: string | null }>(CAL_KEYS.entry(deviceId)).catch(() => null),
-    redis.sismember(OWNER_KEYS.devices, deviceId).catch(() => 0),
-  ]);
-  const calendar = entry && entry.error !== 'expired' ? { deadlines: entry.deadlines, clientSeenAt: entry.clientSeenAt } : undefined;
-  let ownerDeadlines: StoredTask[] = [];
-  if (owner) {
-    const [data, state] = await Promise.all([getOwnerData(), getOwnerState()]);
-    ownerDeadlines = externalTasks(data, new Set(Object.entries(state.external).filter(([, x]) => x.done).map(([id]) => id)), now);
-  }
-  return [...withCalendar(Array.isArray(raw) ? raw : [], calendar, now), ...ownerDeadlines].map((t) => ({
-    title: t.title,
-    dueDate: typeof t.dueDate === 'number' ? t.dueDate : Date.parse(t.dueDate),
-  }));
 }
 
 /** Deadline reminders are checked at most this often, which keeps per-minute runs cheap. */
